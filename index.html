@@ -1,0 +1,1072 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Attendance Dashboard • 74Колеса.RU</title>
+
+  <!-- Tailwind (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Lib loader with fallbacks -->
+  <script>
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.async = true;
+        s.onload = resolve;
+        s.onerror = () => reject(new Error("Не удалось загрузить: " + src));
+        document.head.appendChild(s);
+      });
+    }
+    async function ensureLibs() {
+      if (!window.XLSX) {
+        const xlsxCDNs = [
+          "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+          "https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js",
+          "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"
+        ];
+        let ok = false, lastErr = null;
+        for (const src of xlsxCDNs) {
+          try { await loadScript(src); ok = !!window.XLSX; if (ok) break; } catch(e){ lastErr = e; }
+        }
+        if (!ok) throw lastErr || new Error("XLSX не загрузился (CDN недоступен).");
+      }
+      if (!window.Plotly) {
+        const plotlyCDNs = [
+          "https://cdn.plot.ly/plotly-2.30.0.min.js",
+          "https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.30.0/plotly.min.js",
+          "https://unpkg.com/plotly.js-dist-min@2.30.0/plotly.min.js"
+        ];
+        let ok = false, lastErr = null;
+        for (const src of plotlyCDNs) {
+          try { await loadScript(src); ok = !!window.Plotly; if (ok) break; } catch(e){ lastErr = e; }
+        }
+        if (!ok) throw lastErr || new Error("Plotly не загрузился (CDN недоступен).");
+      }
+    }
+  </script>
+
+  <style>
+    :root{
+      --bg0:#050816;
+      --bg1:#0b1226;
+      --card: rgba(255,255,255,.06);
+      --card2: rgba(255,255,255,.09);
+      --stroke: rgba(255,255,255,.10);
+      --stroke2: rgba(255,255,255,.14);
+      --text:#e8eefc;
+      --muted:#a9b4d6;
+    }
+    body{ background: radial-gradient(1200px 600px at 20% -10%, rgba(99,102,241,.35), transparent 60%),
+                  radial-gradient(1200px 700px at 80% 0%, rgba(34,211,238,.22), transparent 55%),
+                  radial-gradient(1000px 700px at 70% 110%, rgba(236,72,153,.18), transparent 55%),
+                  linear-gradient(180deg, var(--bg0), var(--bg1));
+          color: var(--text); }
+    .glass{
+      background: linear-gradient(180deg, var(--card), rgba(255,255,255,.03));
+      border: 1px solid var(--stroke);
+      box-shadow: 0 10px 30px rgba(0,0,0,.35);
+      backdrop-filter: blur(10px);
+    }
+    .glass2{
+      background: linear-gradient(180deg, var(--card2), rgba(255,255,255,.04));
+      border: 1px solid var(--stroke2);
+      box-shadow: 0 10px 30px rgba(0,0,0,.35);
+      backdrop-filter: blur(10px);
+    }
+    .plot{
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--stroke);
+      background: rgba(0,0,0,.15);
+    }
+    .kbd{
+      border:1px solid rgba(255,255,255,.14);
+      background: rgba(255,255,255,.06);
+      padding:.1rem .4rem;
+      border-radius:.5rem;
+      font-size:.75rem;
+      color: var(--muted);
+      white-space:nowrap;
+    }
+    .mono{ font-variant-numeric: tabular-nums; font-feature-settings:"tnum" 1; }
+    .pill{
+      border:1px solid rgba(255,255,255,.14);
+      background: rgba(255,255,255,.06);
+      border-radius:999px;
+      padding:.25rem .6rem;
+      color: var(--muted);
+      font-size:.8rem;
+      display:inline-flex; gap:.4rem; align-items:center;
+    }
+    .btn{
+      border: 1px solid rgba(255,255,255,.14);
+      background: rgba(255,255,255,.07);
+      padding: .55rem .85rem;
+      border-radius: .9rem;
+      color: var(--text);
+      transition: .15s ease;
+    }
+    .btn:hover{ background: rgba(255,255,255,.10); transform: translateY(-1px); }
+    .btn:active{ transform: translateY(0px); }
+    .input, select{
+      width:100%;
+      border:1px solid rgba(255,255,255,.14);
+      background: rgba(255,255,255,.06);
+      border-radius: .9rem;
+      padding:.55rem .8rem;
+      color: var(--text);
+      outline: none;
+    }
+    select option{ color:#0b1226; }
+    .muted{ color: var(--muted); }
+    .hr{ height:1px; background: rgba(255,255,255,.10); }
+    .tableWrap{ overflow:auto; border-radius: 16px; border:1px solid rgba(255,255,255,.12); }
+    table{ width:100%; border-collapse: collapse; min-width: 1100px; }
+    th, td{ padding:.55rem .65rem; border-bottom:1px solid rgba(255,255,255,.08); }
+    th{ position: sticky; top:0; background: rgba(6,10,24,.92); text-align:left; font-weight:600; cursor:pointer; }
+    tr:hover td{ background: rgba(255,255,255,.04); }
+    .tiny{ font-size:.78rem; }
+  </style>
+</head>
+
+<body>
+  <header class="max-w-7xl mx-auto px-4 pt-7 pb-5">
+    <div class="flex flex-col lg:flex-row gap-3 lg:items-end lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <div class="text-2xl md:text-3xl font-semibold tracking-tight">Attendance Dashboard</div>
+          <span class="pill">XLSX → интерактивный дашборд</span>
+        </div>
+        <div class="muted mt-1">
+          Локальная обработка в браузере • фильтры по отделам/сотрудникам • диапазон месяцев для длинного периода
+        </div>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="kbd">Клик по строке</span>
+        <span class="kbd">Клик по точке на графике</span>
+        <span class="kbd">Сортировка по заголовку</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 pb-12 space-y-6">
+
+    <section class="glass rounded-2xl p-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div class="lg:col-span-5">
+          <div class="text-lg font-semibold">1) Загрузите файл отчёта</div>
+          <div class="muted text-sm mt-1">
+            Поддерживаются файлы формата <b>.xlsx</b>, созданные вашей программой (вкладка: <b>“Сотрудники_по_месяцам”</b>)
+          </div>
+
+          <div class="mt-4">
+            <input id="fileInput" type="file" accept=".xlsx" class="input" />
+            <div id="dropZone" class="mt-3 glass2 rounded-2xl p-4 text-sm muted">
+              Или перетащите файл сюда (drag & drop).
+            </div>
+          </div>
+
+          <div class="mt-4">
+            <div class="text-sm font-semibold mb-2">Тип файла (для логики дашборда)</div>
+            <div class="flex flex-wrap gap-2">
+              <label class="btn flex items-center gap-2">
+                <input type="radio" name="mode" value="auto" checked />
+                <span>Авто</span>
+              </label>
+              <label class="btn flex items-center gap-2">
+                <input type="radio" name="mode" value="month" />
+                <span>Месячный</span>
+              </label>
+              <label class="btn flex items-center gap-2">
+                <input type="radio" name="mode" value="long" />
+                <span>Длинный период</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="mt-4 flex gap-2 flex-wrap">
+            <button id="btnLoad" class="btn">Загрузить и построить</button>
+            <button id="btnReset" class="btn">Сбросить</button>
+          </div>
+
+          <div id="statusBar" class="mt-3 text-sm muted">Готов к загрузке файла.</div>
+        </div>
+
+        <div class="lg:col-span-7">
+          <div class="glass2 rounded-2xl p-4">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <div class="text-sm font-semibold">Что будет на странице</div>
+                <ul class="mt-2 text-sm muted list-disc pl-5 space-y-1">
+                  <li>KPI по компании / отделу / сотруднику</li>
+                  <li>Тренды по месяцам (если файл не “месячный”)</li>
+                  <li>Scatter “Посещаемость vs Итого отклонение” (кликабельный)</li>
+                  <li>Таблица отделов + таблица сотрудников с поиском и сортировкой</li>
+                </ul>
+              </div>
+              <div class="text-right">
+                <div class="pill">Данные остаются у вас</div>
+                <div class="tiny muted mt-2">Файл читается через File API, без серверов.</div>
+              </div>
+            </div>
+            <div class="hr my-4"></div>
+            <div id="fileMeta" class="text-sm muted">
+              Файл ещё не загружен.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="filters" class="glass rounded-2xl p-5 hidden">
+      <div class="flex items-end justify-between gap-4 flex-wrap">
+        <div>
+          <div class="text-lg font-semibold">2) Фильтры</div>
+          <div class="muted text-sm">Выберите отдел или сотрудника. Для длинного периода — диапазон месяцев.</div>
+        </div>
+        <div id="scopePills" class="flex gap-2 flex-wrap"></div>
+      </div>
+
+      <div class="mt-4 grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div class="md:col-span-4">
+          <label class="text-sm font-semibold">Отдел</label>
+          <select id="deptSelect" class="mt-2"></select>
+        </div>
+        <div class="md:col-span-4">
+          <label class="text-sm font-semibold">Сотрудник</label>
+          <select id="empSelect" class="mt-2"></select>
+        </div>
+
+        <div class="md:col-span-2" id="monthFromWrap">
+          <label class="text-sm font-semibold">С</label>
+          <select id="monthFrom" class="mt-2"></select>
+        </div>
+        <div class="md:col-span-2" id="monthToWrap">
+          <label class="text-sm font-semibold">По</label>
+          <select id="monthTo" class="mt-2"></select>
+        </div>
+      </div>
+
+      <div class="mt-4 grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div class="md:col-span-5">
+          <label class="text-sm font-semibold">Поиск в таблице сотрудников</label>
+          <input id="searchInput" class="input mt-2" placeholder="Например: Иванов или HR…" />
+        </div>
+        <div class="md:col-span-7 flex gap-2 flex-wrap items-end justify-end">
+          <button id="btnClearEmp" class="btn">Снять сотрудника</button>
+          <button id="btnClearDept" class="btn">Снять отдел</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="kpi" class="hidden">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3" id="kpiGrid"></div>
+    </section>
+
+    <section id="charts" class="hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div class="glass rounded-2xl p-4">
+          <div class="flex items-end justify-between">
+            <div>
+              <div class="text-sm font-semibold">Посещаемость по месяцам</div>
+              <div class="tiny muted">Если выбран сотрудник — его линия поверх общей/отдела</div>
+            </div>
+            <div class="pill">интерактивно</div>
+          </div>
+          <div id="chartTrend" class="plot mt-3" style="height:320px;"></div>
+        </div>
+
+        <div class="glass rounded-2xl p-4">
+          <div class="flex items-end justify-between">
+            <div>
+              <div class="text-sm font-semibold">Посещаемость vs Итого отклонение</div>
+              <div class="tiny muted">Клик по точке выбирает сотрудника</div>
+            </div>
+            <div id="scatterHint" class="pill">точки = сотрудники</div>
+          </div>
+          <div id="chartScatter" class="plot mt-3" style="height:320px;"></div>
+        </div>
+
+        <div class="glass rounded-2xl p-4">
+          <div class="flex items-end justify-between">
+            <div>
+              <div class="text-sm font-semibold">Часы и перерывы (суммарно)</div>
+              <div class="tiny muted">Динамика по месяцам для выбранной области</div>
+            </div>
+          </div>
+          <div id="chartWorkBreak" class="plot mt-3" style="height:320px;"></div>
+        </div>
+
+        <div class="glass rounded-2xl p-4">
+          <div class="flex items-end justify-between">
+            <div>
+              <div class="text-sm font-semibold">Пунктуальность (приход/уход)</div>
+              <div class="tiny muted">Агрегация по медианам из отчёта</div>
+            </div>
+          </div>
+          <div id="chartArriveLeave" class="plot mt-3" style="height:320px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="deptTableSection" class="glass rounded-2xl p-5 hidden">
+      <div class="flex items-end justify-between gap-3 flex-wrap">
+        <div>
+          <div class="text-lg font-semibold">3) Отделы (таблица)</div>
+          <div class="muted text-sm">Клик по строке — выбрать отдел.</div>
+        </div>
+        <div class="muted text-sm" id="deptTableMeta"></div>
+      </div>
+
+      <div class="mt-4 tableWrap">
+        <table id="deptTable">
+          <thead>
+            <tr>
+              <th data-col="Отдел">Отдел</th>
+              <th data-col="employees">Сотр.</th>
+              <th data-col="attendance">% посещения</th>
+              <th data-col="absent">Отсутствовал (дн.)</th>
+              <th data-col="avgday">Среднее/день</th>
+              <th data-col="devDay">Отклонение/день</th>
+              <th data-col="devTotal">Итого отклонение</th>
+              <th data-col="arrive">Медиана прихода</th>
+              <th data-col="leave">Медиана ухода</th>
+              <th data-col="brkCntDay">Перерывов/день*</th>
+              <th data-col="brkTimeDay">Время перерывов/день*</th>
+            </tr>
+          </thead>
+          <tbody id="deptTableBody"></tbody>
+        </table>
+      </div>
+      <div class="tiny muted mt-3">* только дни с перерывами</div>
+    </section>
+
+    <section id="tableSection" class="glass rounded-2xl p-5 hidden">
+      <div class="flex items-end justify-between gap-3 flex-wrap">
+        <div>
+          <div class="text-lg font-semibold">4) Сотрудники (таблица)</div>
+          <div class="muted text-sm">Сортируйте по заголовкам. Клик по строке — открыть сотрудника.</div>
+        </div>
+        <div class="muted text-sm" id="tableMeta"></div>
+      </div>
+
+      <div class="mt-4 tableWrap">
+        <table id="empTable">
+          <thead>
+            <tr>
+              <th data-col="Сотрудник">Сотрудник</th>
+              <th data-col="Отдел">Отдел</th>
+              <th data-col="attendance">% посещения</th>
+              <th data-col="absent">Отсутствовал (дн.)</th>
+              <th data-col="avgday">Среднее/день</th>
+              <th data-col="devDay">Отклонение/день</th>
+              <th data-col="devTotal">Итого отклонение</th>
+              <th data-col="arrive">Медиана прихода</th>
+              <th data-col="leave">Медиана ухода</th>
+              <th data-col="brkCntDay">Перерывов/день*</th>
+              <th data-col="brkTimeDay">Время перерывов/день*</th>
+            </tr>
+          </thead>
+          <tbody id="empTableBody"></tbody>
+        </table>
+      </div>
+      <div class="tiny muted mt-3">* только дни с перерывами</div>
+    </section>
+
+    <section class="glass rounded-2xl p-5">
+      <div class="text-sm font-semibold">Заметка</div>
+      <div class="muted text-sm mt-2">
+        Метрики считаются на основе вкладки <b>“Сотрудники_по_месяцам”</b>. Диапазон месяцев — пересчёт по выбранным месяцам.
+      </div>
+    </section>
+
+  </main>
+
+<script>
+const state = {
+  wb: null,
+  note: "",
+  mode: "auto",
+  months: [],
+  empMonthRows: [],
+  sortEmp: { col: "attendance", dir: "desc" },
+  sortDept: { col: "attendance", dir: "desc" },
+};
+
+const NBSP = /\u00A0/g;
+function normKey(k){ return String(k||"").replace(NBSP," ").replace(/\s+/g," ").trim(); }
+function normRow(row){ const o={}; for(const k in row) o[normKey(k)] = row[k]; return o; }
+function safeNum(v){
+  if(v===null||v===undefined||v==="") return 0;
+  if(typeof v==="number" && isFinite(v)) return v;
+  const s=String(v).replace(NBSP," ").replace(/\s+/g," ").trim();
+  if(!s) return 0;
+  const n=Number(s.replace(",", "."));
+  return isFinite(n)?n:0;
+}
+
+function parseTimeToSec(v){
+  if(v===null||v===undefined||v==="") return null;
+  if(typeof v==="number" && isFinite(v)){
+    const frac=v-Math.floor(v);
+    return Math.round(frac*86400);
+  }
+  if(v instanceof Date){
+    return v.getHours()*3600 + v.getMinutes()*60 + v.getSeconds();
+  }
+  const s=String(v).replace(NBSP," ").trim();
+  const m=s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if(!m) return null;
+  return Number(m[1])*3600 + Number(m[2])*60 + Number(m[3]||0);
+}
+
+/**
+ * FIX v7: durations sometimes arrive as Date objects (SheetJS with cellDates).
+ * Previously we used only time-of-day and LOST the day component for >24h durations,
+ * producing ~00:28 instead of 08:28 average/day.
+ * Here we convert Date to Excel-serial seconds relative to 1899-12-30.
+ */
+function excelDateToDurationSeconds(d){
+  const baseUTC = Date.UTC(1899, 11, 30, 0, 0, 0); // Excel epoch for serial 0
+  const vUTC = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds());
+  return Math.round((vUTC - baseUTC) / 1000);
+}
+
+function parseDurationToSec(v){
+  if(v===null||v===undefined||v==="") return 0;
+  if(typeof v==="number" && isFinite(v)) return Math.round(v*86400);
+  if(v instanceof Date){
+    // include days + time
+    const sec = excelDateToDurationSeconds(v);
+    return isFinite(sec) ? sec : 0;
+  }
+  const s=String(v).replace(NBSP," ").trim();
+  const dm=s.match(/(\d+)\s*days?\s*(\d{1,2}):(\d{2}):(\d{2})/i);
+  if(dm){
+    const days=Number(dm[1]), hh=Number(dm[2]), mm=Number(dm[3]), ss=Number(dm[4]);
+    return days*86400 + hh*3600 + mm*60 + ss;
+  }
+  const tm=s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if(tm){
+    return Number(tm[1])*3600 + Number(tm[2])*60 + Number(tm[3]||0);
+  }
+  return 0;
+}
+
+function fmtInt(n){ return new Intl.NumberFormat("ru-RU").format(Math.round(n)); }
+function fmtPercent(p){ const x=p*100; return (isFinite(x)?x.toFixed(1):"0.0")+"%"; }
+function fmtHMFromSec(sec){
+  if(sec===null||sec===undefined) return "—";
+  const s=Math.max(0, Math.round(sec));
+  const hh=Math.floor(s/3600), mm=Math.floor((s%3600)/60);
+  return String(hh).padStart(2,"0")+":"+String(mm).padStart(2,"0");
+}
+function fmtSignedHMFromSec(sec){
+  const s=Math.round(sec||0);
+  const sign=s<0?"-":"+";
+  const a=Math.abs(s);
+  const hh=Math.floor(a/3600), mm=Math.floor((a%3600)/60);
+  return sign+String(hh).padStart(2,"0")+":"+String(mm).padStart(2,"0");
+}
+function clamp01(x){ return Math.max(0, Math.min(1, x)); }
+function monthLabel(yyyyMM){
+  const s=String(yyyyMM||"");
+  const m=s.match(/^(\d{4})-(\d{2})/);
+  if(!m) return s;
+  const y=m[1], mo=Number(m[2]);
+  const names=["Янв","Фев","Мар","Апр","Май","Июн","Июл","Авг","Сен","Окт","Ноя","Дек"];
+  return `${names[mo-1]||m[2]} ${y}`;
+}
+function weightedMedian(pairs){
+  const arr=pairs.filter(x=>x && isFinite(x.v) && isFinite(x.w) && x.w>0).sort((a,b)=>a.v-b.v);
+  if(!arr.length) return null;
+  const total=arr.reduce((s,x)=>s+x.w,0);
+  let cum=0;
+  for(const x of arr){ cum+=x.w; if(cum>=total/2) return x.v; }
+  return arr[arr.length-1].v;
+}
+const NORM_DAY_SEC=8*3600;
+
+function sheetToJson(wb, name){
+  const sh=wb.Sheets[name];
+  if(!sh) return [];
+  const rows=XLSX.utils.sheet_to_json(sh, { defval:null, raw:true });
+  return rows.map(normRow).filter(r=>Object.keys(r).length);
+}
+function readNote(wb){
+  const sh=wb.Sheets["Пояснения"];
+  if(!sh) return "";
+  const matrix=XLSX.utils.sheet_to_json(sh, { header:1, raw:false, defval:"" });
+  return (matrix?.[0]?.[0]||"").toString();
+}
+function getSelectedMode(){
+  const el=document.querySelector('input[name="mode"]:checked');
+  return el?el.value:"auto";
+}
+
+function computeScope(){
+  const dept=document.getElementById("deptSelect").value||"ALL";
+  const emp=document.getElementById("empSelect").value||"ALL";
+  const mFrom=document.getElementById("monthFrom").value||"";
+  const mTo=document.getElementById("monthTo").value||"";
+  const months=state.months.slice();
+
+  let fromIdx=months.indexOf(mFrom);
+  let toIdx=months.indexOf(mTo);
+  if(fromIdx===-1) fromIdx=0;
+  if(toIdx===-1) toIdx=months.length-1;
+  if(fromIdx>toIdx){ const t=fromIdx; fromIdx=toIdx; toIdx=t; }
+
+  const monthSet=new Set(months.slice(fromIdx,toIdx+1));
+
+  const rows=state.empMonthRows.filter(r=>{
+    const m=String(r["Месяц"]||"");
+    if(!monthSet.has(m)) return false;
+    if(dept!=="ALL" && String(r["Отдел"]||"")!==dept) return false;
+    if(emp!=="ALL" && String(r["Сотрудник"]||"")!==emp) return false;
+    return true;
+  });
+
+  return { dept, emp, fromIdx, toIdx, monthSet, rows };
+}
+
+function aggEmployees(rows){
+  const byEmp=new Map();
+  for(const r of rows){
+    const name=String(r["Сотрудник"]||"").trim();
+    const dept=String(r["Отдел"]||"").trim();
+    if(!name) continue;
+
+    const workdays=safeNum(r["Рабочие дни"]);
+    const normVac=safeNum(r["Норматив (с учетом отпуска)"]);
+    const absent=safeNum(r["Дней отсутствовал (с учетом отпуска)"]);
+    const hoursSec=parseDurationToSec(r["Часы работы (чч:мм)"]);
+    const breaksCnt=safeNum(r["Перерывы (кол-во)"]);
+    const breakDays=safeNum(r["Дней с перерывами"]);
+    const breakSec=parseDurationToSec(r["Перерывы суммарно (чч:мм)"]);
+    const arrive=parseTimeToSec(r["Медиана прихода"]);
+    const leave=parseTimeToSec(r["Медиана ухода"]);
+
+    if(!byEmp.has(name)){
+      byEmp.set(name,{ Сотрудник:name, Отдел:dept, normVac:0, workdays:0, absent:0, hoursSec:0, breaksCnt:0, breakDays:0, breakSec:0, arrivePairs:[], leavePairs:[], series:new Map() });
+    }
+    const a=byEmp.get(name);
+    a.Отдел=dept||a.Отдел;
+    a.normVac+=normVac;
+    a.workdays+=workdays;
+    a.absent+=absent;
+    a.hoursSec+=hoursSec;
+    a.breaksCnt+=breaksCnt;
+    a.breakDays+=breakDays;
+    a.breakSec+=breakSec;
+
+    if(isFinite(arrive) && workdays>0) a.arrivePairs.push({v:arrive,w:workdays});
+    if(isFinite(leave) && workdays>0) a.leavePairs.push({v:leave,w:workdays});
+
+    const month=String(r["Месяц"]||"");
+    if(month){
+      a.series.set(month,{month,normVac,workdays,absent,hoursSec,breakSec,breaksCnt,breakDays,arrive,leave});
+    }
+  }
+
+  const out=[];
+  for(const a of byEmp.values()){
+    const attendance=a.normVac>0?clamp01(a.workdays/a.normVac):0;
+    const avgDaySec=a.workdays>0?(a.hoursSec/a.workdays):0;
+    const devTotalSec=a.hoursSec-(a.workdays*NORM_DAY_SEC);
+    const devPerDaySec=a.workdays>0?(devTotalSec/a.workdays):0;
+    const arriveMed=weightedMedian(a.arrivePairs);
+    const leaveMed=weightedMedian(a.leavePairs);
+    const brkCntDay=a.breakDays>0?(a.breaksCnt/a.breakDays):0;
+    const brkTimeDaySec=a.breakDays>0?(a.breakSec/a.breakDays):0;
+    out.push({...a,attendance,avgDaySec,devTotalSec,devPerDaySec,arriveMed,leaveMed,brkCntDay,brkTimeDaySec});
+  }
+  return out;
+}
+
+function aggDepts(empAgg){
+  const byDept=new Map();
+  for(const e of empAgg){
+    const dept=e.Отдел||"—";
+    if(!byDept.has(dept)){
+      byDept.set(dept,{ Отдел:dept, employees:0, normVac:0, workdays:0, absent:0, hoursSec:0, breaksCnt:0, breakDays:0, breakSec:0, arrivePairs:[], leavePairs:[] });
+    }
+    const d=byDept.get(dept);
+    d.employees+=1;
+    d.normVac+=e.normVac;
+    d.workdays+=e.workdays;
+    d.absent+=e.absent;
+    d.hoursSec+=e.hoursSec;
+    d.breaksCnt+=e.breaksCnt;
+    d.breakDays+=e.breakDays;
+    d.breakSec+=e.breakSec;
+    if(isFinite(e.arriveMed) && e.workdays>0) d.arrivePairs.push({v:e.arriveMed,w:e.workdays});
+    if(isFinite(e.leaveMed) && e.workdays>0) d.leavePairs.push({v:e.leaveMed,w:e.workdays});
+  }
+  const out=[];
+  for(const d of byDept.values()){
+    const attendance=d.normVac>0?clamp01(d.workdays/d.normVac):0;
+    const avgDaySec=d.workdays>0?(d.hoursSec/d.workdays):0;
+    const devTotalSec=d.hoursSec-(d.workdays*NORM_DAY_SEC);
+    const devPerDaySec=d.workdays>0?(devTotalSec/d.workdays):0;
+    const arriveMed=weightedMedian(d.arrivePairs);
+    const leaveMed=weightedMedian(d.leavePairs);
+    const brkCntDay=d.breakDays>0?(d.breaksCnt/d.breakDays):0;
+    const brkTimeDaySec=d.breakDays>0?(d.breakSec/d.breakDays):0;
+    out.push({...d,attendance,avgDaySec,devTotalSec,devPerDaySec,arriveMed,leaveMed,brkCntDay,brkTimeDaySec});
+  }
+  out.sort((a,b)=>b.attendance-a.attendance);
+  return out;
+}
+
+function buildSeriesForScope(scopeRows, months){
+  const byMonth=new Map();
+  for(const m of months){
+    byMonth.set(m,{ month:m, normVac:0, workdays:0, absent:0, hoursSec:0, breaksCnt:0, breakDays:0, breakSec:0, arrivePairs:[], leavePairs:[] });
+  }
+  for(const r of scopeRows){
+    const m=String(r["Месяц"]||"");
+    if(!byMonth.has(m)) continue;
+    const a=byMonth.get(m);
+
+    const workdays=safeNum(r["Рабочие дни"]);
+    const normVac=safeNum(r["Норматив (с учетом отпуска)"]);
+    const absent=safeNum(r["Дней отсутствовал (с учетом отпуска)"]);
+    const hoursSec=parseDurationToSec(r["Часы работы (чч:мм)"]);
+    const breakSec=parseDurationToSec(r["Перерывы суммарно (чч:мм)"]);
+    const breaksCnt=safeNum(r["Перерывы (кол-во)"]);
+    const breakDays=safeNum(r["Дней с перерывами"]);
+    const arrive=parseTimeToSec(r["Медиана прихода"]);
+    const leave=parseTimeToSec(r["Медиана ухода"]);
+
+    a.normVac+=normVac;
+    a.workdays+=workdays;
+    a.absent+=absent;
+    a.hoursSec+=hoursSec;
+    a.breakSec+=breakSec;
+    a.breaksCnt+=breaksCnt;
+    a.breakDays+=breakDays;
+    if(isFinite(arrive) && workdays>0) a.arrivePairs.push({v:arrive,w:workdays});
+    if(isFinite(leave) && workdays>0) a.leavePairs.push({v:leave,w:workdays});
+  }
+
+  const out=[];
+  for(const m of months){
+    const a=byMonth.get(m);
+    const attendance=a.normVac>0?clamp01(a.workdays/a.normVac):0;
+    const avgDaySec=a.workdays>0?(a.hoursSec/a.workdays):0;
+    const devTotalSec=a.hoursSec-(a.workdays*NORM_DAY_SEC);
+    const devPerDaySec=a.workdays>0?(devTotalSec/a.workdays):0;
+    const arriveMed=weightedMedian(a.arrivePairs);
+    const leaveMed=weightedMedian(a.leavePairs);
+    const brkCntDay=a.breakDays>0?(a.breaksCnt/a.breakDays):0;
+    const brkTimeDaySec=a.breakDays>0?(a.breakSec/a.breakDays):0;
+    out.push({...a,attendance,avgDaySec,devTotalSec,devPerDaySec,arriveMed,leaveMed,brkCntDay,brkTimeDaySec});
+  }
+  return out;
+}
+
+function setHidden(id, hidden){ const el=document.getElementById(id); if(el) el.classList.toggle("hidden", !!hidden); }
+function setStatus(msg, kind="info"){
+  const el=document.getElementById("statusBar"); if(!el) return;
+  el.textContent=msg;
+  el.classList.remove("text-red-300","text-green-300","text-yellow-300","muted");
+  if(kind==="err") el.classList.add("text-red-300");
+  else if(kind==="ok") el.classList.add("text-green-300");
+  else if(kind==="warn") el.classList.add("text-yellow-300");
+  else el.classList.add("muted");
+}
+function kpiCard(title,value,sub){
+  return `<div class="glass rounded-2xl p-4">
+    <div class="text-sm font-semibold">${title}</div>
+    <div class="mt-2 text-2xl font-semibold mono">${value}</div>
+    <div class="mt-1 tiny muted">${sub||""}</div>
+  </div>`;
+}
+function setKpis(cards){ document.getElementById("kpiGrid").innerHTML = cards.join(""); }
+function setPills(scope){
+  const wrap=document.getElementById("scopePills");
+  const pills=[];
+  const mode=state.mode==="auto"?"Авто":(state.mode==="month"?"Месячный":"Длинный период");
+  pills.push(`<span class="pill">режим: <b>${mode}</b></span>`);
+  if(scope.dept!=="ALL") pills.push(`<span class="pill">отдел: <b>${scope.dept}</b></span>`);
+  if(scope.emp!=="ALL") pills.push(`<span class="pill">сотрудник: <b>${scope.emp}</b></span>`);
+  pills.push(`<span class="pill">месяцы: <b>${monthLabel(state.months[scope.fromIdx])}</b> → <b>${monthLabel(state.months[scope.toIdx])}</b></span>`);
+  wrap.innerHTML=pills.join("");
+}
+
+function plotLayoutBase(){
+  return { margin:{l:52,r:18,t:18,b:42}, paper_bgcolor:"rgba(0,0,0,0)", plot_bgcolor:"rgba(0,0,0,0)",
+    font:{color:"rgba(232,238,252,.92)"},
+    xaxis:{gridcolor:"rgba(255,255,255,.08)", tickfont:{size:11}},
+    yaxis:{gridcolor:"rgba(255,255,255,.08)", tickfont:{size:11}, zerolinecolor:"rgba(255,255,255,.10)"},
+    legend:{orientation:"h", y:-0.25}
+  };
+}
+
+function renderTrend(scopeSeries, scopeMonths, scope, empAgg){
+  const x=scopeMonths.map(monthLabel);
+  const yScope=scopeSeries.map(d=>d.attendance*100);
+  const traces=[{ x, y:yScope, type:"scatter", mode:"lines+markers", name:(scope.dept!=="ALL"?"Отдел":"Компания"),
+    hovertemplate:"%{x}<br><b>%{y:.1f}%</b><extra></extra>" }];
+  if(scope.emp!=="ALL"){
+    const emp=empAgg.find(e=>e.Сотрудник===scope.emp);
+    if(emp){
+      const yEmp=scopeMonths.map(m=>{
+        const s=emp.series.get(m); if(!s) return null;
+        const att=s.normVac>0?clamp01(s.workdays/s.normVac):0;
+        return att*100;
+      });
+      traces.push({ x, y:yEmp, type:"scatter", mode:"lines+markers", name:"Сотрудник",
+        hovertemplate:"%{x}<br><b>%{y:.1f}%</b><extra></extra>" });
+    }
+  }
+  const layout=plotLayoutBase();
+  layout.yaxis.title="%";
+  layout.yaxis.range=[0,100];
+  Plotly.newPlot("chartTrend", traces, layout, {displayModeBar:false, responsive:true});
+}
+
+function renderScatter(empAgg){
+  const x=empAgg.map(e=>e.attendance*100);
+  const y=empAgg.map(e=>e.devTotalSec/3600);
+  const text=empAgg.map(e=>`${e.Сотрудник}<br>${e.Отдел}`);
+  const trace={ x,y,text, type:"scatter", mode:"markers",
+    hovertemplate:"<b>%{text}</b><br>Посещаемость: %{x:.1f}%<br>Итого отклонение: %{y:.1f} ч<extra></extra>",
+    marker:{size:10, opacity:.85}};
+  const layout=plotLayoutBase();
+  layout.xaxis.title="Посещаемость, %";
+  layout.yaxis.title="Итого отклонение, часов";
+  layout.xaxis.range=[0,100];
+  Plotly.newPlot("chartScatter",[trace],layout,{displayModeBar:false, responsive:true}).then(gd=>{
+    gd.on("plotly_click", ev=>{
+      const idx=ev.points?.[0]?.pointIndex;
+      if(idx===undefined) return;
+      const name=empAgg[idx]?.Сотрудник;
+      if(!name) return;
+      document.getElementById("empSelect").value=name;
+      renderAll();
+    });
+  });
+  document.getElementById("scatterHint").textContent = `точки = ${empAgg.length} сотрудников`;
+}
+
+function renderWorkBreak(scopeSeries, scopeMonths){
+  const x=scopeMonths.map(monthLabel);
+  const hours=scopeSeries.map(d=>d.hoursSec/3600);
+  const breaks=scopeSeries.map(d=>d.breakSec/3600);
+  const traces=[
+    {x,y:hours,type:"bar",name:"Часы (сумм.)",hovertemplate:"%{x}<br><b>%{y:.0f} ч</b><extra></extra>"},
+    {x,y:breaks,type:"bar",name:"Перерывы (ч)",hovertemplate:"%{x}<br><b>%{y:.0f} ч</b><extra></extra>"}
+  ];
+  const layout=plotLayoutBase();
+  layout.barmode="group";
+  layout.yaxis.title="Часы";
+  Plotly.newPlot("chartWorkBreak",traces,layout,{displayModeBar:false,responsive:true});
+}
+
+function renderArriveLeave(scopeSeries, scopeMonths){
+  const x=scopeMonths.map(monthLabel);
+  const arr=scopeSeries.map(d=>d.arriveMed!==null?d.arriveMed/3600:null);
+  const lea=scopeSeries.map(d=>d.leaveMed!==null?d.leaveMed/3600:null);
+  const traces=[
+    {x,y:arr,type:"scatter",mode:"lines+markers",name:"Медиана прихода (ч)",hovertemplate:"%{x}<br><b>%{y:.2f}</b> ч<extra></extra>"},
+    {x,y:lea,type:"scatter",mode:"lines+markers",name:"Медиана ухода (ч)",hovertemplate:"%{x}<br><b>%{y:.2f}</b> ч<extra></extra>"}
+  ];
+  const layout=plotLayoutBase();
+  layout.yaxis.title="Часы от 00:00";
+  layout.yaxis.range=[6,22];
+  Plotly.newPlot("chartArriveLeave",traces,layout,{displayModeBar:false,responsive:true});
+}
+
+function renderDeptTable(deptAgg){
+  const {col,dir}=state.sortDept;
+  const mult=dir==="asc"?1:-1;
+  const coll=new Intl.Collator("ru",{sensitivity:"base"});
+  const rows=deptAgg.slice().sort((a,b)=>{
+    let va,vb;
+    if(col==="Отдел") return mult*coll.compare(String(a.Отдел||""),String(b.Отдел||""));
+    if(col==="employees"){va=a.employees;vb=b.employees;}
+    else if(col==="attendance"){va=a.attendance;vb=b.attendance;}
+    else if(col==="absent"){va=a.absent;vb=b.absent;}
+    else if(col==="avgday"){va=a.avgDaySec;vb=b.avgDaySec;}
+    else if(col==="devDay"){va=a.devPerDaySec;vb=b.devPerDaySec;}
+    else if(col==="devTotal"){va=a.devTotalSec;vb=b.devTotalSec;}
+    else if(col==="arrive"){va=a.arriveMed??-1;vb=b.arriveMed??-1;}
+    else if(col==="leave"){va=a.leaveMed??-1;vb=b.leaveMed??-1;}
+    else if(col==="brkCntDay"){va=a.brkCntDay;vb=b.brkCntDay;}
+    else if(col==="brkTimeDay"){va=a.brkTimeDaySec;vb=b.brkTimeDaySec;}
+    else {va=a.attendance;vb=b.attendance;}
+    return mult*((va||0)-(vb||0));
+  });
+  const body=document.getElementById("deptTableBody");
+  body.innerHTML=rows.map(r=>`
+    <tr data-dept="${encodeURIComponent(r.Отдел)}">
+      <td class="mono">${r.Отдел}</td>
+      <td class="mono">${fmtInt(r.employees)}</td>
+      <td class="mono">${fmtPercent(r.attendance)}</td>
+      <td class="mono">${fmtInt(r.absent)}</td>
+      <td class="mono">${fmtHMFromSec(r.avgDaySec)}</td>
+      <td class="mono">${fmtSignedHMFromSec(r.devPerDaySec)}</td>
+      <td class="mono">${fmtSignedHMFromSec(r.devTotalSec)}</td>
+      <td class="mono">${r.arriveMed!=null?fmtHMFromSec(r.arriveMed):"—"}</td>
+      <td class="mono">${r.leaveMed!=null?fmtHMFromSec(r.leaveMed):"—"}</td>
+      <td class="mono">${r.brkCntDay?r.brkCntDay.toFixed(2):"0.00"}</td>
+      <td class="mono">${fmtHMFromSec(r.brkTimeDaySec)}</td>
+    </tr>`).join("");
+  document.getElementById("deptTableMeta").textContent=`Отделов: ${rows.length}`;
+  [...body.querySelectorAll("tr")].forEach(tr=>{
+    tr.addEventListener("click",()=>{
+      const dept=decodeURIComponent(tr.getAttribute("data-dept")||"");
+      document.getElementById("deptSelect").value=dept;
+      renderAll();
+      window.scrollTo({top:0,behavior:"smooth"});
+    });
+  });
+}
+
+function renderEmpTable(empAgg){
+  const search=(document.getElementById("searchInput").value||"").trim().toLowerCase();
+  let rows=empAgg.slice();
+  if(search) rows=rows.filter(r=>(r.Сотрудник+" "+r.Отдел).toLowerCase().includes(search));
+  const {col,dir}=state.sortEmp;
+  const mult=dir==="asc"?1:-1;
+  const coll=new Intl.Collator("ru",{sensitivity:"base"});
+  rows.sort((a,b)=>{
+    let va,vb;
+    if(col==="Сотрудник"||col==="Отдел"){
+      va=a[col]||"";vb=b[col]||"";
+      return mult*coll.compare(String(va),String(vb));
+    }
+    if(col==="attendance"){va=a.attendance;vb=b.attendance;}
+    else if(col==="absent"){va=a.absent;vb=b.absent;}
+    else if(col==="avgday"){va=a.avgDaySec;vb=b.avgDaySec;}
+    else if(col==="devDay"){va=a.devPerDaySec;vb=b.devPerDaySec;}
+    else if(col==="devTotal"){va=a.devTotalSec;vb=b.devTotalSec;}
+    else if(col==="arrive"){va=a.arriveMed??-1;vb=b.arriveMed??-1;}
+    else if(col==="leave"){va=a.leaveMed??-1;vb=b.leaveMed??-1;}
+    else if(col==="brkCntDay"){va=a.brkCntDay;vb=b.brkCntDay;}
+    else if(col==="brkTimeDay"){va=a.brkTimeDaySec;vb=b.brkTimeDaySec;}
+    else {va=a.attendance;vb=b.attendance;}
+    return mult*((va||0)-(vb||0));
+  });
+  const body=document.getElementById("empTableBody");
+  body.innerHTML=rows.map(r=>`
+    <tr data-emp="${encodeURIComponent(r.Сотрудник)}">
+      <td class="mono">${r.Сотрудник}</td>
+      <td class="muted">${r.Отдел||"—"}</td>
+      <td class="mono">${fmtPercent(r.attendance)}</td>
+      <td class="mono">${fmtInt(r.absent)}</td>
+      <td class="mono">${fmtHMFromSec(r.avgDaySec)}</td>
+      <td class="mono">${fmtSignedHMFromSec(r.devPerDaySec)}</td>
+      <td class="mono">${fmtSignedHMFromSec(r.devTotalSec)}</td>
+      <td class="mono">${r.arriveMed!=null?fmtHMFromSec(r.arriveMed):"—"}</td>
+      <td class="mono">${r.leaveMed!=null?fmtHMFromSec(r.leaveMed):"—"}</td>
+      <td class="mono">${r.brkCntDay?r.brkCntDay.toFixed(2):"0.00"}</td>
+      <td class="mono">${fmtHMFromSec(r.brkTimeDaySec)}</td>
+    </tr>`).join("");
+  document.getElementById("tableMeta").textContent=`Показано: ${rows.length} / ${empAgg.length}`;
+  [...body.querySelectorAll("tr")].forEach(tr=>{
+    tr.addEventListener("click",()=>{
+      const emp=decodeURIComponent(tr.getAttribute("data-emp")||"");
+      document.getElementById("empSelect").value=emp;
+      renderAll();
+      window.scrollTo({top:0,behavior:"smooth"});
+    });
+  });
+}
+
+function renderAll(){
+  const scope=computeScope();
+  const scopeMonths=state.months.slice(scope.fromIdx, scope.toIdx+1);
+  setPills(scope);
+
+  const empAgg=aggEmployees(scope.rows);
+  const deptAgg=aggDepts(empAgg);
+  const scopeSeries=buildSeriesForScope(scope.rows, scopeMonths);
+
+  const hasEmp=scope.emp!=="ALL";
+  const hasDept=scope.dept!=="ALL" && !hasEmp;
+
+  let kTitle="Компания";
+  let entity=null;
+
+  if(hasEmp){
+    entity=empAgg.find(x=>x.Сотрудник===scope.emp)||null;
+    kTitle="Сотрудник";
+  } else if(hasDept){
+    entity=deptAgg.find(x=>x.Отдел===scope.dept)||null;
+    kTitle="Отдел";
+  } else {
+    const total={
+      normVac: scopeSeries.reduce((s,x)=>s+x.normVac,0),
+      workdays: scopeSeries.reduce((s,x)=>s+x.workdays,0),
+      absent: scopeSeries.reduce((s,x)=>s+x.absent,0),
+      hoursSec: scopeSeries.reduce((s,x)=>s+x.hoursSec,0),
+      breaksCnt: scopeSeries.reduce((s,x)=>s+x.breaksCnt,0),
+      breakDays: scopeSeries.reduce((s,x)=>s+x.breakDays,0),
+      breakSec: scopeSeries.reduce((s,x)=>s+x.breakSec,0),
+      arrivePairs: scopeSeries.flatMap(x=>x.workdays>0 && isFinite(x.arriveMed)?[{v:x.arriveMed,w:x.workdays}]:[]),
+      leavePairs: scopeSeries.flatMap(x=>x.workdays>0 && isFinite(x.leaveMed)?[{v:x.leaveMed,w:x.workdays}]:[]),
+    };
+    const attendance=total.normVac>0?clamp01(total.workdays/total.normVac):0;
+    const avgDaySec=total.workdays>0?total.hoursSec/total.workdays:0;
+    const devTotalSec=total.hoursSec-total.workdays*NORM_DAY_SEC;
+    const devPerDaySec=total.workdays>0?devTotalSec/total.workdays:0;
+    const arriveMed=weightedMedian(total.arrivePairs);
+    const leaveMed=weightedMedian(total.leavePairs);
+    const brkCntDay=total.breakDays>0?total.breaksCnt/total.breakDays:0;
+    const brkTimeDaySec=total.breakDays>0?total.breakSec/total.breakDays:0;
+    entity={...total,attendance,avgDaySec,devTotalSec,devPerDaySec,arriveMed,leaveMed,brkCntDay,brkTimeDaySec};
+  }
+
+  const cards=[];
+  cards.push(kpiCard(`${kTitle}: % посещения офиса`, fmtPercent(entity?.attendance ?? 0), `Рабочие дни / Норматив (с учётом отпуска)`));
+  cards.push(kpiCard(`Дней отсутствовал`, fmtInt(entity?.absent ?? 0), `С учётом отпуска`));
+  cards.push(kpiCard(`Среднее/день`, fmtHMFromSec(entity?.avgDaySec ?? 0), `Средняя длительность рабочего дня`));
+  cards.push(kpiCard(`Отклонение от норматива/день`, fmtSignedHMFromSec(entity?.devPerDaySec ?? 0), `Среднее (Часы − 8:00×дни) / дни`));
+  cards.push(kpiCard(`Итого отклонение от нормы`, fmtSignedHMFromSec(entity?.devTotalSec ?? 0), `Суммарно (Часы − 8:00×дни)`));
+  cards.push(kpiCard(`Медиана прихода`, entity?.arriveMed!=null ? fmtHMFromSec(entity.arriveMed) : "—", `По рабочим дням (вес = раб. дни)`));
+  cards.push(kpiCard(`Медиана ухода`, entity?.leaveMed!=null ? fmtHMFromSec(entity.leaveMed) : "—", `По рабочим дням (вес = раб. дни)`));
+  cards.push(kpiCard(`Среднее кол-во перерывов/день`, (entity?.brkCntDay ?? 0).toFixed(2), `Только дни с перерывами`));
+  cards.push(kpiCard(`Среднее время перерывов/день`, fmtHMFromSec(entity?.brkTimeDaySec ?? 0), `Только дни с перерывами`));
+  setKpis(cards);
+
+  renderTrend(scopeSeries, scopeMonths, scope, empAgg);
+  renderScatter(empAgg);
+  renderWorkBreak(scopeSeries, scopeMonths);
+  renderArriveLeave(scopeSeries, scopeMonths);
+
+  setHidden("deptTableSection", hasEmp);
+  if(!hasEmp) renderDeptTable(deptAgg);
+  renderEmpTable(empAgg);
+
+  setHidden("kpi", false);
+  setHidden("charts", false);
+  setHidden("tableSection", false);
+}
+
+function fillSelect(el, options, value){
+  el.innerHTML=options.map(o=>`<option value="${String(o).replace(/"/g,"&quot;")}">${o}</option>`).join("");
+  if(value!==undefined && value!==null) el.value=value;
+}
+function initFilters(){
+  const deptSelect=document.getElementById("deptSelect");
+  const empSelect=document.getElementById("empSelect");
+  const monthFrom=document.getElementById("monthFrom");
+  const monthTo=document.getElementById("monthTo");
+
+  const depts=Array.from(new Set(state.empMonthRows.map(r=>String(r["Отдел"]||"").trim()).filter(Boolean))).sort();
+  fillSelect(deptSelect, ["ALL", ...depts], "ALL");
+  deptSelect.options[0].text="Все отделы";
+
+  const emps=Array.from(new Set(state.empMonthRows.map(r=>String(r["Сотрудник"]||"").trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"ru"));
+  fillSelect(empSelect, ["ALL", ...emps], "ALL");
+  empSelect.options[0].text="Все сотрудники";
+
+  const mopts=state.months.slice();
+  fillSelect(monthFrom, mopts, mopts[0]);
+  fillSelect(monthTo, mopts, mopts[mopts.length-1]);
+
+  const isMonthFile=(state.months.length<=1);
+  const showRange=(state.mode==="long") || (state.mode==="auto" && !isMonthFile);
+  document.getElementById("monthFromWrap").classList.toggle("hidden", !showRange);
+  document.getElementById("monthToWrap").classList.toggle("hidden", !showRange);
+
+  deptSelect.onchange=()=>renderAll();
+  empSelect.onchange=()=>renderAll();
+  monthFrom.onchange=()=>renderAll();
+  monthTo.onchange=()=>renderAll();
+  document.getElementById("searchInput").oninput=()=>renderAll();
+
+  document.getElementById("btnClearEmp").onclick=()=>{ empSelect.value="ALL"; renderAll(); };
+  document.getElementById("btnClearDept").onclick=()=>{ deptSelect.value="ALL"; renderAll(); };
+}
+
+function attachTableSort(){
+  document.querySelectorAll("#empTable thead th").forEach(th=>{
+    th.addEventListener("click",()=>{
+      const col=th.getAttribute("data-col"); if(!col) return;
+      if(state.sortEmp.col===col) state.sortEmp.dir=state.sortEmp.dir==="asc"?"desc":"asc";
+      else { state.sortEmp.col=col; state.sortEmp.dir=(col==="Сотрудник"||col==="Отдел")?"asc":"desc"; }
+      renderAll();
+    });
+  });
+  document.querySelectorAll("#deptTable thead th").forEach(th=>{
+    th.addEventListener("click",()=>{
+      const col=th.getAttribute("data-col"); if(!col) return;
+      if(state.sortDept.col===col) state.sortDept.dir=state.sortDept.dir==="asc"?"desc":"asc";
+      else { state.sortDept.col=col; state.sortDept.dir=(col==="Отдел")?"asc":"desc"; }
+      renderAll();
+    });
+  });
+}
+
+async function loadFile(file){
+  const buf=await file.arrayBuffer();
+  const wb=XLSX.read(buf, { type:"array", cellDates:true });
+  state.wb=wb;
+  state.note=readNote(wb);
+  state.empMonthRows=sheetToJson(wb, "Сотрудники_по_месяцам");
+  const months=Array.from(new Set(state.empMonthRows.map(r=>String(r["Месяц"]||"").trim()).filter(Boolean))).sort();
+  state.months=months;
+  state.mode=getSelectedMode();
+
+  const isMonthFile=(months.length<=1);
+  const inferred=isMonthFile?"Месячный":"Длинный период";
+  const modeText=state.mode==="auto"?`Авто → похоже: ${inferred}`:(state.mode==="month"?"Месячный":"Длинный период");
+
+  document.getElementById("fileMeta").innerHTML = `
+    <div><b>Файл:</b> ${file.name}</div>
+    <div class="mt-1"><b>Пояснения:</b> ${state.note || "—"}</div>
+    <div class="mt-1"><b>Месяцев:</b> ${months.length ? months.map(monthLabel).join(", ") : "—"}</div>
+    <div class="mt-1"><b>Режим:</b> ${modeText}</div>
+    <div class="mt-2 tiny muted">Вкладки: ${wb.SheetNames.join(", ")}</div>
+  `;
+
+  setHidden("filters", false);
+  initFilters();
+  attachTableSort();
+  renderAll();
+}
+
+const fileInput=document.getElementById("fileInput");
+document.getElementById("btnLoad").onclick = async () => {
+  const f=fileInput.files?.[0];
+  if(!f){ alert("Выберите файл .xlsx"); return; }
+  try{
+    setStatus("Загружаю библиотеки…","info");
+    await ensureLibs();
+    setStatus("Читаю файл и строю дашборд…","info");
+    await loadFile(f);
+    setStatus("Готово ✅","ok");
+  } catch(e){
+    console.error(e);
+    setStatus("Ошибка: "+(e?.message||e), "err");
+    alert("Ошибка при загрузке/обработке файла. Открой консоль (F12) — там будет причина.");
+  }
+};
+document.getElementById("btnReset").onclick=()=>location.reload();
+document.querySelectorAll('input[name="mode"]').forEach(r=>{
+  r.addEventListener("change",()=>{
+    state.mode=getSelectedMode();
+    if(state.wb){ initFilters(); renderAll(); }
+  });
+});
+
+const dropZone=document.getElementById("dropZone");
+dropZone.addEventListener("dragover",(e)=>{ e.preventDefault(); dropZone.style.border="1px dashed rgba(255,255,255,.35)"; });
+dropZone.addEventListener("dragleave",()=>{ dropZone.style.border=""; });
+dropZone.addEventListener("drop",(e)=>{
+  e.preventDefault(); dropZone.style.border="";
+  const f=e.dataTransfer.files?.[0];
+  if(!f) return;
+  fileInput.files=e.dataTransfer.files;
+  document.getElementById("btnLoad").click();
+});
+</script>
+</body>
+</html>
